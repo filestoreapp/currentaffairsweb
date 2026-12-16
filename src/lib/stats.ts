@@ -311,26 +311,25 @@ export async function getLifetimeTopPages(limit = 8): Promise<{
 
 /** Visits in the last `days` days, merged from daily rollup + raw rows.
  * Falls back to raw-only while the rollup table doesn't exist yet (raw
- * then still holds the full retained history, so the number stays right). */
+ * then still holds the full retained history, so the number stays right).
+ * Raw rows are counted with a head-count query, never fetched: pulling
+ * tens of thousands of rows just to count them blew the Workers
+ * subrequest/CPU budget on the Usage page, the fetch failed, and the
+ * card silently showed the rollup-only sum — 0 for recent windows,
+ * since the rollup only holds days older than 90 days. */
 export async function getVisitsInLastDays(days = 30): Promise<number | null> {
   const since = new Date();
   since.setDate(since.getDate() - (days - 1));
   since.setHours(0, 0, 0, 0);
   const sinceIso = since.toISOString();
 
-  const daily = await fetchDailyPageViews(sinceIso.slice(0, 10));
-  let total = 0;
-  let ok = false;
-  if (daily !== null) {
-    total += daily.reduce((sum, r) => sum + r.views, 0);
-    ok = true;
-  }
-  try {
-    const raw = await fetchAllPageViews(sinceIso);
-    total += raw.length;
-    ok = true;
-  } catch {
-    // No service key / no session client: keep whatever the daily table gave.
-  }
-  return ok ? total : null;
+  const [daily, rawCount] = await Promise.all([
+    fetchDailyPageViews(sinceIso.slice(0, 10)),
+    countRawPageViews(sinceIso),
+  ]);
+  if (daily === null && rawCount === null) return null;
+  const dailyTotal = daily
+    ? daily.reduce((sum, r) => sum + r.views, 0)
+    : 0;
+  return dailyTotal + (rawCount ?? 0);
 }
