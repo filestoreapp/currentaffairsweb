@@ -56,12 +56,91 @@ async function fetchAllPageViews(since: string) {
   return rows;
 }
 
+// =========================================================
+// POSTGRES AGGREGATION (stats_* RPCs)
+// =========================================================
+// Aggregation lives in Postgres via the stats_* functions
+// (supabase/migrations/20261216_stats_rpc.sql): one round trip
+// returning grouped rows instead of paging through every raw
+// page_views row (~24-33k per admin page load — that blew the
+// Workers subrequest/CPU budget and intermittently 500'd the
+// Statistics page).
+//
+// Until that migration is run in the Supabase SQL Editor the
+// functions don't exist, every helper below reports the RPC as
+// unavailable, and callers fall back to the row-fetching path —
+// so deploying this code before applying the SQL is safe. The
+// functions are service-role only, so the RPC is only attempted
+// with the admin client; without SUPABASE_SERVICE_ROLE_KEY
+// (local dev) callers use the fallback exactly as before.
+
+function adminClientOrNull(): SupabaseClient | null {
+  try {
+    return createAdminClient();
+  } catch {
+    return null;
+  }
+}
+
+/** Visits per UTC day since `sinceDay` (YYYY-MM-DD), raw + rollup
+ * merged in Postgres. Null when the RPC is unavailable. */
+async function rpcVisitsByDay(
+  sinceDay: string
+): Promise<Map<string, number> | null> {
+  const supabase = adminClientOrNull();
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc("stats_visits_by_day", {
+    p_since: sinceDay,
+  });
+  if (error || !data) return null;
+  const counts = new Map<string, number>();
+  for (const row of data as { day: string; visits: number }[]) {
+    counts.set(String(row.day).slice(0, 10), Number(row.visits));
+  }
+  return counts;
+}
+
+/** Top paths since `sinceDay` (YYYY-MM-DD), raw + rollup merged and
+ * ranked in Postgres. Null when the RPC is unavailable. */
+async function rpcTopPages(
+  sinceDay: string,
+  limit: number
+): Promise<{ path: string; views: number }[] | null> {
+  const supabase = adminClientOrNull();
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc("stats_top_pages", {
+    p_since: sinceDay,
+    p_limit: limit,
+  });
+  if (error || !data) return null;
+  return (data as { path: string; views: number }[]).map((row) => ({
+    path: row.path,
+    views: Number(row.views),
+  }));
+}
+
+/** Daily-rollup total since `sinceDay` (YYYY-MM-DD), summed in
+ * Postgres. Undefined when the RPC is unavailable (caller falls
+ * back to paging the rollup rows); null when the RPC ran but the
+ * rollup table doesn't exist yet (migration pending). */
+async function rpcRollupTotal(
+  sinceDay: string
+): Promise<number | null | undefined> {
+  const supabase = adminClientOrNull();
+  if (!supabase) return undefined;
+  const { data, error } = await supabase.rpc("stats_rollup_total", {
+    p_since: sinceDay,
+  });
+  if (error) return undefined;
+  if (data === null) return null;
+  return Number(data);
+}
+
 export async function getVisitsOverTime(days = 30) {
   const since = new Date();
   since.setDate(since.getDate() - (days - 1));
   since.setHours(0, 0, 0, 0);
-
-  const data = await fetchAllPageViews(since.toISOString());
+  const sinceDay = since.toISOString().slice(0, 10);
 
   // Build a zero-filled map for the last N days, then count into it.
   const counts = new Map<string, number>();
@@ -71,14 +150,22 @@ export async function getVisitsOverTime(days = 30) {
     counts.set(d.toISOString().slice(0, 10), 0);
   }
 
-  for (const row of data) {
-    const day = row.created_at.slice(0, 10);
-    if (counts.has(day)) counts.set(day, (counts.get(day) ?? 0) + 1);
-  }
-  // Merge the daily rollup (disjoint from raw rows — see getTopPages).
-  const daily = await fetchDailyPageViews(since.toISOString().slice(0, 10));
-  for (const row of daily ?? []) {
-    if (counts.has(row.day)) counts.set(row.day, (counts.get(row.day) ?? 0) + row.views);
+  const byDay = await rpcVisitsByDay(sinceDay);
+  if (byDay) {
+    for (const [day, visits] of byDay) {
+      if (counts.has(day)) counts.set(day, visits);
+    }
+  } else {
+    const data = await fetchAllPageViews(since.toISOString());
+    for (const row of data) {
+      const day = row.created_at.slice(0, 10);
+      if (counts.has(day)) counts.set(day, (counts.get(day) ?? 0) + 1);
+    }
+    // Merge the daily rollup (disjoint from raw rows — see getTopPages).
+    const daily = await fetchDailyPageViews(sinceDay);
+    for (const row of daily ?? []) {
+      if (counts.has(row.day)) counts.set(row.day, (counts.get(row.day) ?? 0) + row.views);
+    }
   }
 
   return Array.from(counts.entries()).map(([date, visits]) => ({
@@ -141,6 +228,10 @@ export async function getTopPages(days = 30, limit = 8) {
   const since = new Date();
   since.setDate(since.getDate() - (days - 1));
   since.setHours(0, 0, 0, 0);
+  const sinceDay = since.toISOString().slice(0, 10);
+
+  const rpc = await rpcTopPages(sinceDay, limit);
+  if (rpc) return rpc;
 
   const data = await fetchAllPageViews(since.toISOString());
 
@@ -151,7 +242,7 @@ export async function getTopPages(days = 30, limit = 8) {
   // Merge the daily rollup: page_view_daily holds exactly the raw rows that
   // were rolled up and deleted, so the two sources are disjoint — summing is
   // exact. A missing table (migration pending) just means raw-only.
-  const daily = await fetchDailyPageViews(since.toISOString().slice(0, 10));
+  const daily = await fetchDailyPageViews(sinceDay);
   for (const row of daily ?? []) {
     counts.set(row.path, (counts.get(row.path) ?? 0) + row.views);
   }
@@ -273,10 +364,17 @@ export async function getLifetimeVisits(): Promise<{
   total: number;
   migrated: boolean;
 } | null> {
-  const [daily, raw] = await Promise.all([
-    fetchDailyPageViews(),
+  const [rollupTotal, raw] = await Promise.all([
+    rpcRollupTotal("1970-01-01"),
     countRawPageViews(),
   ]);
+  if (rollupTotal !== undefined) {
+    // RPC answered: null means the rollup table doesn't exist yet.
+    if (rollupTotal === null && raw === null) return null;
+    if (rollupTotal === null) return { total: raw ?? 0, migrated: false };
+    return { total: rollupTotal + (raw ?? 0), migrated: true };
+  }
+  const daily = await fetchDailyPageViews();
   if (daily === null && raw === null) return null;
   if (daily === null) return { total: raw ?? 0, migrated: false };
   const dailyTotal = daily.reduce((sum, r) => sum + r.views, 0);
@@ -288,6 +386,13 @@ export async function getLifetimeTopPages(limit = 8): Promise<{
   pages: { path: string; views: number }[];
   migrated: boolean;
 } | null> {
+  const rpc = await rpcTopPages("1970-01-01", limit);
+  if (rpc) {
+    // The RPC unions the rollup when it exists; `migrated` is only
+    // meaningful on the fallback path (the Usage page reads it from
+    // getLifetimeVisits, not from here).
+    return { pages: rpc, migrated: true };
+  }
   const daily = await fetchDailyPageViews();
   let raw: { created_at: string; path: string }[];
   try {
@@ -322,11 +427,19 @@ export async function getVisitsInLastDays(days = 30): Promise<number | null> {
   since.setDate(since.getDate() - (days - 1));
   since.setHours(0, 0, 0, 0);
   const sinceIso = since.toISOString();
+  const sinceDay = sinceIso.slice(0, 10);
 
-  const [daily, rawCount] = await Promise.all([
-    fetchDailyPageViews(sinceIso.slice(0, 10)),
+  const [rollupTotal, rawCount] = await Promise.all([
+    rpcRollupTotal(sinceDay),
     countRawPageViews(sinceIso),
   ]);
+  if (rollupTotal !== undefined) {
+    // RPC answered: null means the rollup table doesn't exist yet
+    // (raw then still holds the full retained history).
+    if (rollupTotal === null && rawCount === null) return null;
+    return (rollupTotal ?? 0) + (rawCount ?? 0);
+  }
+  const daily = await fetchDailyPageViews(sinceDay);
   if (daily === null && rawCount === null) return null;
   const dailyTotal = daily
     ? daily.reduce((sum, r) => sum + r.views, 0)
