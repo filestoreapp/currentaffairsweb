@@ -111,17 +111,50 @@ export async function postToTelegram(post: Post) {
         parse_mode: "HTML",
       };
 
-  const url = `https://api.telegram.org/bot${token}/${endpoint}`;
+  const send = (ep: string, payload: Record<string, unknown>) =>
+    fetch(`https://api.telegram.org/bot${token}/${ep}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
 
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  let res: Response | null = null;
+  try {
+    res = await send(endpoint, body);
+  } catch (err) {
+    // Network-level failure: only a photo send gets the text fallback
+    // below; a failed text-only send is not repeated.
+    if (endpoint !== "sendPhoto") throw err;
+    console.error("Telegram photo post failed, falling back to text:", err);
+  }
 
-  if (!res.ok) {
-    const errText = await res.text();
+  if (res?.ok) {
+    return { skipped: false, ok: true };
+  }
+
+  if (endpoint !== "sendPhoto") {
+    const errText = res ? await res.text() : "no response";
     console.error("Telegram post failed:", errText);
+    return { skipped: false, ok: false };
+  }
+
+  // sendPhoto failed (e.g. Telegram could not fetch the cover image:
+  // "failed to get HTTP URL content"). Announce as a plain text message
+  // instead of losing the announcement entirely. Guarded to the photo
+  // path only, so a text-only send is never sent twice.
+  if (res) {
+    console.error(
+      "Telegram photo post failed, falling back to text:",
+      await res.text()
+    );
+  }
+  const fallbackRes = await send("sendMessage", {
+    chat_id: channelId,
+    text: caption,
+    parse_mode: "HTML",
+  });
+  if (!fallbackRes.ok) {
+    console.error("Telegram text fallback failed:", await fallbackRes.text());
     return { skipped: false, ok: false };
   }
 

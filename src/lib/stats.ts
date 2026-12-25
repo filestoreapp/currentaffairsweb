@@ -16,9 +16,26 @@ export async function getTopPosts(limit = 5) {
 
 export async function getTotalPostViews() {
   const supabase = await createClient();
-  const { data, error } = await supabase.from("posts").select("views");
-  if (error) throw error;
-  return (data ?? []).reduce((sum, p) => sum + (p.views ?? 0), 0);
+  // PostgREST caps a single query at 1000 rows; with >1000 posts visible
+  // (published + scheduled + drafts for a signed-in admin) an unpaged
+  // select silently summed only the first page. Page through all rows,
+  // ordered by the unique slug so pages cannot overlap or skip.
+  const PAGE = 1000;
+  let total = 0;
+  let from = 0;
+  for (;;) {
+    const { data, error } = await supabase
+      .from("posts")
+      .select("views")
+      .order("slug", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    const batch = data ?? [];
+    total += batch.reduce((sum, p) => sum + (p.views ?? 0), 0);
+    if (batch.length < PAGE) break;
+    from += PAGE;
+  }
+  return total;
 }
 
 async function fetchAllPageViews(since: string) {
@@ -197,14 +214,27 @@ export async function getContentCounts() {
 /** Total views + post count for each category, for the "Views by Category" bars. */
 export async function getViewsByCategory() {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("posts")
-    .select("views, category:categories(name)")
-    .eq("status", "published");
-  if (error) throw error;
+  // Paged: an unpaged select is capped at 1000 rows by PostgREST and
+  // would silently drop published posts once the site passes 1000.
+  const PAGE = 1000;
+  const data: { views: number | null; category: unknown }[] = [];
+  let from = 0;
+  for (;;) {
+    const { data: batch, error } = await supabase
+      .from("posts")
+      .select("views, category:categories(name)")
+      .eq("status", "published")
+      .order("slug", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    const rows = batch ?? [];
+    data.push(...rows);
+    if (rows.length < PAGE) break;
+    from += PAGE;
+  }
 
   const byCategory = new Map<string, { views: number; posts: number }>();
-  for (const row of data ?? []) {
+  for (const row of data) {
     const categoryName = Array.isArray(row.category)
       ? (row.category[0] as { name?: string } | undefined)?.name
       : (row.category as { name?: string } | null)?.name;
@@ -285,13 +315,24 @@ export async function getPostsPublishedOverTime(days = 30) {
 /** Average views per published post, and the split between posts with zero views vs. some traffic. */
 export async function getEngagementSummary() {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("posts")
-    .select("views")
-    .eq("status", "published");
-  if (error) throw error;
-
-  const rows = data ?? [];
+  // Paged: an unpaged select is capped at 1000 rows by PostgREST and
+  // would silently drop published posts once the site passes 1000.
+  const PAGE = 1000;
+  const rows: { views: number | null }[] = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await supabase
+      .from("posts")
+      .select("views")
+      .eq("status", "published")
+      .order("slug", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < PAGE) break;
+    from += PAGE;
+  }
   const totalViews = rows.reduce((sum, p) => sum + (p.views ?? 0), 0);
   const withViews = rows.filter((p) => (p.views ?? 0) > 0).length;
 
