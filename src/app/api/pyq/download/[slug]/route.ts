@@ -3,6 +3,7 @@ import { getPyqBySlug } from "@/lib/quizzes";
 import {
   createPyqDownloadUrl,
   isPdfStorageConfigured,
+  servePyqPdf,
 } from "@/lib/pdf-storage";
 
 export const dynamic = "force-dynamic";
@@ -64,6 +65,8 @@ export async function GET(
   }
 
   try {
+    const served = await servePyqPdf(key);
+    if (served) return served;
     const url = await createPyqDownloadUrl(key);
     return NextResponse.redirect(url, 307);
   } catch (err) {

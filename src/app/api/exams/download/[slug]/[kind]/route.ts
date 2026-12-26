@@ -3,6 +3,7 @@ import { getExamBySlug } from "@/lib/exams";
 import {
   createPyqDownloadUrl,
   isPdfStorageConfigured,
+  servePyqPdf,
   toWorkerDownloadUrl,
 } from "@/lib/pdf-storage";
 
@@ -46,6 +47,8 @@ export async function GET(
   }
 
   try {
+    const served = await servePyqPdf(key);
+    if (served) return served;
     const url = await createPyqDownloadUrl(key);
     // Through the Cloudflare Worker cache when configured, else straight
     // to the presigned B2 URL (fallback while the Worker is not deployed).

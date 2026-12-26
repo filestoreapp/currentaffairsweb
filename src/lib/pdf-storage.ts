@@ -205,3 +205,66 @@ export function toWorkerDownloadUrl(presignedUrl: string): string | null {
   const base = worker.pathname.replace(/\/+$/, "");
   return `${worker.origin}${base}/${key}${u.search}`;
 }
+
+/**
+ * Serve a PDF from a local disk cache (Oracle server only).
+ *
+ * Enabled only when PYQ_DISK_CACHE=1, which is set solely on the Oracle
+ * Node server — everywhere else (Vercel / Cloudflare Workers rollback)
+ * this returns null and callers keep the existing redirect behavior.
+ * On a cache miss the file is fetched once from B2 via a presigned URL
+ * and stored under PYQ_CACHE_DIR (default /home/ubuntu/pyq-cache), so
+ * repeat downloads touch neither B2 (Class B transaction cap) nor the
+ * files.psccurrentaffairs.online Worker (free-tier CPU limit).
+ * Returns null on any failure so the caller can fall back to redirect.
+ */
+export async function servePyqPdf(key: string): Promise<Response | null> {
+  if (process.env.PYQ_DISK_CACHE !== "1") return null;
+  if (!key || key.includes("..") || key.startsWith("/") || key.includes("\\")) {
+    return null;
+  }
+  const segments = key.split("/").filter((s) => s.length > 0 && s !== ".");
+  if (segments.length === 0) return null;
+  const filename = segments[segments.length - 1] || "paper.pdf";
+  const headers = (size: number): Record<string, string> => ({
+    "content-type": "application/pdf",
+    "content-disposition": `attachment; filename="${filename.replace(/"/g, "")}"`,
+    "content-length": String(size),
+    "cache-control": "public, max-age=86400",
+  });
+  try {
+    // Dynamic imports: node:fs etc. must not break the Workers bundle.
+    const fs = await import("node:fs");
+    const fsp = await import("node:fs/promises");
+    const path = await import("node:path");
+    const { Readable } = await import("node:stream");
+    const cacheDir = process.env.PYQ_CACHE_DIR || "/home/ubuntu/pyq-cache";
+    const filePath = path.join(cacheDir, ...segments);
+    if (!filePath.startsWith(path.resolve(cacheDir) + path.sep)) return null;
+
+    try {
+      const stat = await fsp.stat(filePath);
+      if (stat.isFile() && stat.size > 0) {
+        const stream = Readable.toWeb(
+          fs.createReadStream(filePath)
+        ) as ReadableStream;
+        return new Response(stream, { headers: headers(stat.size) });
+      }
+    } catch {
+      // Cache miss — fall through to the B2 fetch below.
+    }
+
+    const url = await createPyqDownloadUrl(key);
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0 || buf.length > MAX_PDF_BYTES) return null;
+    await fsp.mkdir(path.dirname(filePath), { recursive: true });
+    const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+    await fsp.writeFile(tmpPath, buf);
+    await fsp.rename(tmpPath, filePath);
+    return new Response(new Uint8Array(buf), { headers: headers(buf.length) });
+  } catch {
+    return null;
+  }
+}
