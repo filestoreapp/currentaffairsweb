@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   createPyqDownloadUrl,
   isPdfStorageConfigured,
+  servePyqPdf,
   toWorkerDownloadUrl,
 } from "@/lib/pdf-storage";
 import pyqPapers from "@/data/pyq-directory.json";
@@ -51,6 +52,8 @@ export async function GET(req: Request) {
   }
 
   try {
+    const served = await servePyqPdf(key);
+    if (served) return served;
     const url = await createPyqDownloadUrl(key);
     // Through the Cloudflare Worker cache when configured, else straight
     // to the presigned B2 URL (fallback while the Worker is not deployed).
