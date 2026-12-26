@@ -217,7 +217,19 @@ export function toWorkerDownloadUrl(presignedUrl: string): string | null {
  * repeat downloads touch neither B2 (Class B transaction cap) nor the
  * files.psccurrentaffairs.online Worker (free-tier CPU limit).
  * Returns null on any failure so the caller can fall back to redirect.
+ *
+ * Every successful serve here (cache hit AND miss) is counted in Neon
+ * via logPyqDownload — fire-and-forget, never blocks the download.
+ * Fallback redirects (returning null) are deliberately NOT counted:
+ * only PDFs actually served from this server are.
  */
+function countServedDownload(key: string): void {
+  // Dynamic import keeps the Neon driver out of bundles that only need
+  // presigning (e.g. the Cloudflare Workers rollback build).
+  void import("./pyq-downloads")
+    .then((m) => m.logPyqDownload(key))
+    .catch(() => {});
+}
 export async function servePyqPdf(key: string): Promise<Response | null> {
   if (process.env.PYQ_DISK_CACHE !== "1") return null;
   if (!key || key.includes("..") || key.startsWith("/") || key.includes("\\")) {
@@ -248,6 +260,7 @@ export async function servePyqPdf(key: string): Promise<Response | null> {
         const stream = Readable.toWeb(
           fs.createReadStream(filePath)
         ) as ReadableStream;
+        countServedDownload(key);
         return new Response(stream, { headers: headers(stat.size) });
       }
     } catch {
@@ -263,6 +276,7 @@ export async function servePyqPdf(key: string): Promise<Response | null> {
     const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
     await fsp.writeFile(tmpPath, buf);
     await fsp.rename(tmpPath, filePath);
+    countServedDownload(key);
     return new Response(new Uint8Array(buf), { headers: headers(buf.length) });
   } catch {
     return null;

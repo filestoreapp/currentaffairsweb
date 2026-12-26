@@ -18,6 +18,7 @@ import {
   GraduationCap,
   Hash,
   Link2,
+  Download,
   Menu,
   X,
   Newspaper,
@@ -30,6 +31,7 @@ const SECTIONS = [
       { href: "/admin", label: "Dashboard", icon: LayoutDashboard },
       { href: "/admin/usage", label: "Usage", icon: Gauge },
       { href: "/admin/short-links", label: "Short Links", icon: Link2 },
+      { href: "/admin/pyq-downloads", label: "PYQ Downloads", icon: Download },
     ],
   },
   {
