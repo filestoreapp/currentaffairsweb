@@ -2,12 +2,25 @@ import Link from "next/link";
 import { createPublicClient } from "@/lib/supabase/public";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { Image as ImageIcon, Database, Globe, AlertTriangle, TrendingUp } from "lucide-react";
+import {
+  Image as ImageIcon,
+  Database,
+  Globe,
+  AlertTriangle,
+  TrendingUp,
+  Download,
+  Eye,
+  Server,
+} from "lucide-react";
 import {
   getLifetimeVisits,
   getLifetimeTopPages,
   getVisitsInLastDays,
 } from "@/lib/stats";
+import {
+  getPyqDownloadStats,
+  isPyqDownloadsConfigured,
+} from "@/lib/pyq-downloads";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +39,29 @@ function Bar({ pct, tone }: { pct: number; tone: string }) {
   return (
     <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200">
       <div className={`h-full rounded-full ${tone}`} style={{ width: `${clamped}%` }} />
+    </div>
+  );
+}
+
+function StatCard({
+  icon,
+  label,
+  value,
+  sub,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  sub: string;
+}) {
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+        {icon}
+        {label}
+      </div>
+      <p className="mt-2 text-2xl font-extrabold tabular-nums">{value}</p>
+      <p className="mt-0.5 text-xs text-slate-500">{sub}</p>
     </div>
   );
 }
@@ -98,14 +134,25 @@ async function getTraffic() {
   }
 }
 
+async function getDownloads() {
+  if (!isPyqDownloadsConfigured()) return null;
+  try {
+    return await getPyqDownloadStats();
+  } catch {
+    return null;
+  }
+}
+
 export default async function UsagePage() {
-  const [images, db, visits30d, lifetime, lifetimeTop] = await Promise.all([
-    getImageRepoUsage(),
-    getDbUsage(),
-    getTraffic(),
-    getLifetimeVisits().catch(() => null),
-    getLifetimeTopPages(8).catch(() => null),
-  ]);
+  const [images, db, visits30d, lifetime, lifetimeTop, downloads] =
+    await Promise.all([
+      getImageRepoUsage(),
+      getDbUsage(),
+      getTraffic(),
+      getLifetimeVisits().catch(() => null),
+      getLifetimeTopPages(8).catch(() => null),
+      getDownloads(),
+    ]);
 
   const imageMb = "kb" in images && images.kb != null ? images.kb / 1024 : null;
   // GitHub soft-recommends keeping repos under ~1 GB; shard by year if close.
@@ -117,10 +164,239 @@ export default async function UsagePage() {
     <div>
       <h1 className="text-2xl font-extrabold tracking-tight">Usage</h1>
       <p className="mt-1 text-sm text-slate-500">
-        Free-tier quotas at a glance — images, database and hosting.
+        Traffic, downloads and free-tier quotas at a glance.
       </p>
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-3">
+      {/* Summary strip */}
+      <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard
+          icon={<Eye size={14} className="text-sky-600" />}
+          label="Visits · 30 days"
+          value={visits30d == null ? "—" : visits30d.toLocaleString("en-IN")}
+          sub="last 30 days"
+        />
+        <StatCard
+          icon={<TrendingUp size={14} className="text-indigo-600" />}
+          label="Lifetime visits"
+          value={
+            lifetime == null ? "—" : lifetime.total.toLocaleString("en-IN")
+          }
+          sub="since tracking began"
+        />
+        <StatCard
+          icon={<Database size={14} className="text-emerald-600" />}
+          label="Database"
+          value={dbMb != null ? `${dbPct.toFixed(0)}%` : "—"}
+          sub={
+            dbMb != null
+              ? `${dbMb.toFixed(1)} MB of ${DB_FREE_MB} MB free`
+              : "size unavailable"
+          }
+        />
+        <StatCard
+          icon={<ImageIcon size={14} className="text-indigo-600" />}
+          label="Images"
+          value={imageMb != null ? `${imageMb.toFixed(1)} MB` : "—"}
+          sub="GitHub repo via jsDelivr"
+        />
+      </div>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        {/* Downloads */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-2">
+            <Download size={18} className="text-violet-600" />
+            <h2 className="font-bold">PYQ downloads</h2>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">
+            PDFs served from the Oracle disk cache — Backblaze is origin
+            only, so repeat downloads never touch its daily cap.
+          </p>
+          {downloads == null ? (
+            <p className="mt-4 text-sm text-slate-500">
+              Download counter unavailable right now (Neon not configured or
+              unreachable).
+            </p>
+          ) : (
+            <>
+              <p className="mt-4 text-3xl font-extrabold tabular-nums">
+                {downloads.total.toLocaleString("en-IN")}
+              </p>
+              <p className="mt-1.5 text-xs text-slate-500">
+                total downloads counted ·{" "}
+                {downloads.today.toLocaleString("en-IN")} today ·{" "}
+                {downloads.last7Days.toLocaleString("en-IN")} in the last 7
+                days
+              </p>
+              {downloads.topPapers.length > 0 && (
+                <dl className="mt-4 space-y-1.5 border-t border-slate-100 pt-4 text-sm">
+                  {downloads.topPapers.slice(0, 5).map(({ pdfKey, downloads: n }) => (
+                    <div key={pdfKey} className="flex justify-between gap-4">
+                      <dt className="min-w-0 truncate font-mono text-xs text-slate-500">
+                        {pdfKey}
+                      </dt>
+                      <dd className="shrink-0 font-semibold tabular-nums">
+                        {n.toLocaleString("en-IN")}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </>
+          )}
+          <p className="mt-3 text-xs text-slate-400">
+            Counting started 26 Dec 2026; only PDFs served from Oracle are
+            counted. Full list in{" "}
+            <Link
+              href="/admin/pyq-downloads"
+              className="font-medium text-indigo-600 hover:underline"
+            >
+              PYQ Downloads
+            </Link>
+            .
+          </p>
+        </div>
+
+        {/* Lifetime visits — daily rollup + remaining raw rows, never pruned */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-2">
+            <TrendingUp size={18} className="text-indigo-600" />
+            <h2 className="font-bold">Lifetime visits</h2>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">
+            All visits since tracking began — daily totals in page_view_daily
+            plus the raw rows not yet rolled up.
+          </p>
+          <p className="mt-4 text-3xl font-extrabold tabular-nums">
+            {lifetime == null ? "—" : lifetime.total.toLocaleString("en-IN")}
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500">
+            {lifetime == null
+              ? "Couldn't read visit data right now."
+              : lifetime.migrated
+                ? "Stored for life — the hourly rollup keeps every visit."
+                : "Raw rows only so far — run the migration to lock in lifetime storage."}
+          </p>
+          {lifetimeTop != null && lifetimeTop.pages.length > 0 && (
+            <dl className="mt-4 space-y-1.5 border-t border-slate-100 pt-4 text-sm">
+              {lifetimeTop.pages.map(({ path, views }) => (
+                <div key={path} className="flex justify-between gap-4">
+                  <dt className="min-w-0 truncate font-mono text-xs text-slate-500">
+                    {path}
+                  </dt>
+                  <dd className="shrink-0 font-semibold tabular-nums">
+                    {views.toLocaleString("en-IN")}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+        {/* Hosting */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-2">
+            <Globe size={18} className="text-sky-600" />
+            <h2 className="font-bold">Hosting</h2>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">
+            Oracle Cloud Always Free — Cloudflare DNS + cache in front
+          </p>
+          <p className="mt-4 flex items-center gap-2 text-lg font-extrabold">
+            <Server size={18} className="text-sky-600" />
+            1 GB micro · 24×7
+          </p>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+            Single free server (moved 25 Dec 2026). Cloudflare edge cache
+            (1 hour) absorbs most visits, so the small server stays idle
+            most of the time.
+          </p>
+          <p className="mt-3 text-xs leading-relaxed text-slate-400">
+            Upgrade pending: free 12 GB A1 server auto-retrying (capacity
+            permitting); Pay-As-You-Go retry planned 5 Jan 2027. The site
+            moves over once the bigger server lands — no cost either way
+            within Always Free limits.
+          </p>
+        </div>
+
+        {/* Database */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center gap-2">
+            <Database size={18} className="text-emerald-600" />
+            <h2 className="font-bold">Database</h2>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">
+            Supabase Postgres — {DB_FREE_MB} MB free
+          </p>
+          {db.rpcMissing ? (
+            <div className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
+              <p className="flex items-center gap-1.5 font-semibold">
+                <AlertTriangle size={15} /> Migration pending
+              </p>
+              <p className="mt-1">
+                Run the latest <span className="font-mono">supabase/schema.sql</span>{" "}
+                in the Supabase SQL Editor to enable size reporting.
+              </p>
+            </div>
+          ) : (
+            <>
+              <p className="mt-4 text-3xl font-extrabold">
+                {dbMb != null ? `${dbMb.toFixed(1)} MB` : "—"}
+              </p>
+              <Bar
+                pct={dbPct}
+                tone={dbPct > 80 ? "bg-red-500" : "bg-emerald-500"}
+              />
+              <p className="mt-1.5 text-xs text-slate-500">
+                of {DB_FREE_MB} MB free tier
+              </p>
+            </>
+          )}
+          <div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-800">
+            <p className="flex items-center gap-1.5 font-semibold">
+              <AlertTriangle size={13} /> Egress over free quota
+            </p>
+            <p className="mt-1">
+              Last known 25 Dec 2026: 5.77 / 5 GB egress (115%) — cycle
+              resets 8 Jan 2027. Edge caching since the Oracle move should
+              bring this down; check the Supabase dashboard for the live
+              figure.
+            </p>
+          </div>
+          <dl className="mt-4 space-y-1.5 text-sm">
+            {[
+              ["Posts", db.counts.posts],
+              ["Quizzes & mocks", db.counts.quizzes],
+              ["Quiz attempts", db.counts.quiz_attempts],
+              ["Page views (raw rows)", db.counts.page_views],
+            ].map(([label, n]) => (
+              <div key={label as string} className="flex justify-between">
+                <dt className="text-slate-500">{label}</dt>
+                <dd className="font-semibold tabular-nums">
+                  {n == null ? "—" : n.toLocaleString("en-IN")}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {lifetime != null && !lifetime.migrated ? (
+            <p className="mt-3 flex items-start gap-1.5 text-xs leading-relaxed text-amber-700">
+              <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+              Lifetime storage pending — run{" "}
+              <span className="font-mono">
+                supabase/migrations/20261113_page_view_daily.sql
+              </span>{" "}
+              in the Supabase SQL Editor to start keeping lifetime totals.
+            </p>
+          ) : (
+            <p className="mt-3 text-xs text-slate-400">
+              Raw rows older than 90 days are rolled up into daily totals by
+              the hourly cron — lifetime visits are never lost.
+            </p>
+          )}
+        </div>
+
         {/* Images */}
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center gap-2">
@@ -162,135 +438,6 @@ export default async function UsagePage() {
             Uploads are compressed to WebP (max 1600px) before storing.
           </p>
         </div>
-
-        {/* Database */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <div className="flex items-center gap-2">
-            <Database size={18} className="text-emerald-600" />
-            <h2 className="font-bold">Database</h2>
-          </div>
-          <p className="mt-1 text-xs text-slate-500">
-            Supabase Postgres — {DB_FREE_MB} MB free
-          </p>
-          {db.rpcMissing ? (
-            <div className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
-              <p className="flex items-center gap-1.5 font-semibold">
-                <AlertTriangle size={15} /> Migration pending
-              </p>
-              <p className="mt-1">
-                Run the latest <span className="font-mono">supabase/schema.sql</span>{" "}
-                in the Supabase SQL Editor to enable size reporting.
-              </p>
-            </div>
-          ) : (
-            <>
-              <p className="mt-4 text-3xl font-extrabold">
-                {dbMb != null ? `${dbMb.toFixed(1)} MB` : "—"}
-              </p>
-              <Bar
-                pct={dbPct}
-                tone={dbPct > 80 ? "bg-red-500" : "bg-emerald-500"}
-              />
-              <p className="mt-1.5 text-xs text-slate-500">
-                of {DB_FREE_MB} MB free tier
-              </p>
-            </>
-          )}
-          <dl className="mt-4 space-y-1.5 text-sm">
-            {[
-              ["Posts", db.counts.posts],
-              ["Quizzes & mocks", db.counts.quizzes],
-              ["Quiz attempts", db.counts.quiz_attempts],
-              ["Page views (raw rows)", db.counts.page_views],
-            ].map(([label, n]) => (
-              <div key={label as string} className="flex justify-between">
-                <dt className="text-slate-500">{label}</dt>
-                <dd className="font-semibold tabular-nums">
-                  {n == null ? "—" : n.toLocaleString("en-IN")}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {lifetime != null && !lifetime.migrated ? (
-            <p className="mt-3 flex items-start gap-1.5 text-xs leading-relaxed text-amber-700">
-              <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-              Lifetime storage pending — run{" "}
-              <span className="font-mono">
-                supabase/migrations/20261113_page_view_daily.sql
-              </span>{" "}
-              in the Supabase SQL Editor to start keeping lifetime totals.
-            </p>
-          ) : (
-            <p className="mt-3 text-xs text-slate-400">
-              Raw rows older than 90 days are rolled up into daily totals by
-              the hourly cron — lifetime visits are never lost.
-            </p>
-          )}
-        </div>
-
-        {/* Hosting */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <div className="flex items-center gap-2">
-            <Globe size={18} className="text-sky-600" />
-            <h2 className="font-bold">Hosting</h2>
-          </div>
-          <p className="mt-1 text-xs text-slate-500">
-            Vercel Hobby — 100 GB bandwidth / month
-          </p>
-          <p className="mt-4 text-3xl font-extrabold">
-            {visits30d == null ? "—" : visits30d.toLocaleString("en-IN")}
-          </p>
-          <p className="mt-1.5 text-xs text-slate-500">visits in the last 30 days</p>
-          <p className="mt-3 text-xs leading-relaxed text-slate-400">
-            Vercel doesn&apos;t expose bandwidth usage on the free tier, so
-            this page tracks visits instead. Check exact bandwidth in the{" "}
-            <Link
-              href="https://vercel.com/dashboard/usage"
-              target="_blank"
-              className="font-medium text-indigo-600 hover:underline"
-            >
-              Vercel dashboard
-            </Link>
-            . The homepage is ISR-cached (5 min), so most visits never hit a
-            serverless function.
-          </p>
-        </div>
-      </div>
-
-      {/* Lifetime visits — daily rollup + remaining raw rows, never pruned */}
-      <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-5">
-        <div className="flex items-center gap-2">
-          <TrendingUp size={18} className="text-indigo-600" />
-          <h2 className="font-bold">Lifetime visits</h2>
-        </div>
-        <p className="mt-1 text-xs text-slate-500">
-          All visits since tracking began — daily totals in page_view_daily
-          plus the raw rows not yet rolled up.
-        </p>
-        <p className="mt-4 text-3xl font-extrabold tabular-nums">
-          {lifetime == null ? "—" : lifetime.total.toLocaleString("en-IN")}
-        </p>
-        <p className="mt-1.5 text-xs text-slate-500">
-          {lifetime == null
-            ? "Couldn't read visit data right now."
-            : lifetime.migrated
-              ? "Stored for life — the hourly rollup keeps every visit."
-              : "Raw rows only so far — run the migration to lock in lifetime storage."}
-        </p>
-        {lifetimeTop != null && lifetimeTop.pages.length > 0 && (
-          <dl className="mt-4 space-y-1.5 border-t border-slate-100 pt-4 text-sm">
-            {lifetimeTop.pages.map(({ path, views }) => (
-              <div key={path} className="flex justify-between gap-4">
-                <dt className="min-w-0 truncate font-mono text-xs text-slate-500">
-                  {path}
-                </dt>
-                <dd className="shrink-0 font-semibold tabular-nums">
-                  {views.toLocaleString("en-IN")}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        )}
       </div>
     </div>
   );
