@@ -12,7 +12,7 @@ export const metadata: Metadata = {
       "Kerala PSC Previous Year Question Papers — PYQ PDFs 2014–2026 | മുൻവർഷ ചോദ്യപേപ്പറുകൾ",
   },
   description:
-    "Kerala PSC previous year question papers 2014–2026 — 1,456 papers listed with post name, category number and exam date, and 1,261 papers ready to download as PDFs. Search by post, paper code or category number.",
+    "Kerala PSC previous year question papers 2014–2026 — 1,903 papers listed with post name, category number and exam date, and 1,759 papers ready to download as PDFs. Search by post, paper code or category number.",
   alternates: { canonical: "https://www.psccurrentaffairs.online/pyqs" },
 };
 
@@ -72,11 +72,11 @@ export default function PyqsDirectoryPage() {
             കോഡ് അല്ലെങ്കിൽ കാറ്റഗറി നമ്പർ ഉപയോഗിച്ച് തിരയാം.{" "}
             {pyqPapers.filter((p) => p.b2_key).length} പേപ്പറുകളുടെ PDF ഇവിടെ
             നിന്ന് നേരിട്ട് ഡൗൺലോഡ് ചെയ്യാം; മറ്റുള്ളവ ഔദ്യോഗിക സൈറ്റിൽ നിന്ന്.
-            2017–2019 വർഷങ്ങളിലെ പേപ്പറുകൾ ഔദ്യോഗിക ആർക്കൈവിൽ ലഭ്യമല്ല.
+            2017–2019 വർഷങ്ങളിലെ പേപ്പറുകളും ഇപ്പോൾ ലഭ്യമാണ്.
           </p>
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-500">
-            This directory lists 1,456 Kerala PSC previous year question
-            papers from 2014 to 2026, and 1,261 of them can be downloaded
+            This directory lists 1,903 Kerala PSC previous year question
+            papers from 2014 to 2026, and 1,759 of them can be downloaded
             here as PDFs; the rest link to the official PSC website. Solving
             previous year papers is the surest way to learn the question
             pattern, the repeated topics and the difficulty level of your
@@ -116,7 +116,7 @@ export default function PyqsDirectoryPage() {
         faqs={[
           {
             q: "Where can I download Kerala PSC previous year question papers?",
-            a: "Right here. This directory lists 1,456 Kerala PSC previous year question papers from 2014 to 2026, and 1,261 of them can be downloaded directly as PDFs. For the remaining papers, each entry links to the official PSC website.",
+            a: "Right here. This directory lists 1,903 Kerala PSC previous year question papers from 2014 to 2026, and 1,759 of them can be downloaded directly as PDFs. For the remaining papers, each entry links to the official PSC website.",
           },
           {
             q: "Are the previous year question papers free?",
@@ -128,7 +128,7 @@ export default function PyqsDirectoryPage() {
           },
           {
             q: "Which years are covered in the PYQ directory?",
-            a: "Papers from 2014 to 2026 are listed. Papers from 2017–2019 are not available in the official PSC archive, so a few of those years have gaps.",
+            a: "Papers from 2014 to 2026 are listed, including 2017, 2018 and 2019 papers recovered from the official PSC answer-key archive.",
           },
           {
             q: "മുൻവർഷ ചോദ്യപേപ്പറുകൾ എങ്ങനെ പഠനത്തിന് ഉപയോഗിക്കാം? (How should I practise with previous year papers?)",
