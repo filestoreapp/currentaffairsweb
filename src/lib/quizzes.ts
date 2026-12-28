@@ -96,14 +96,17 @@ export async function getPublishedMocks() {
   const ids = (mocks ?? []).map((m) => m.id);
   let counts: Record<string, number> = {};
   if (ids.length > 0) {
-    const { data: attempts } = await supabase
-      .from("quiz_attempts")
-      .select("quiz_id")
-      .in("quiz_id", ids);
-    counts = (attempts ?? []).reduce<Record<string, number>>((acc, a) => {
-      acc[a.quiz_id] = (acc[a.quiz_id] ?? 0) + 1;
-      return acc;
-    }, {});
+    // Chunk the id list: a single .in() with hundreds of ids makes the
+    // PostgREST URL overflow Node's header limit (HeadersOverflowError).
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data: attempts } = await supabase
+        .from("quiz_attempts")
+        .select("quiz_id")
+        .in("quiz_id", ids.slice(i, i + 100));
+      for (const a of attempts ?? []) {
+        counts[a.quiz_id] = (counts[a.quiz_id] ?? 0) + 1;
+      }
+    }
   }
 
   return ((mocks ?? []) as unknown as Quiz[]).map((m) => ({
@@ -225,11 +228,17 @@ export async function getGlobalMockLeaderboard(
   const ids = (mocks ?? []).map((m) => m.id);
   if (ids.length === 0) return [];
 
-  const { data: attempts, error } = await supabase
-    .from("quiz_attempts")
-    .select("quiz_id, name, score, total")
-    .in("quiz_id", ids);
-  if (error) throw error;
+  // Chunk the id list (see getPublishedMocks): one huge .in() overflows
+  // Node's header limit once there are hundreds of mocks.
+  const attempts: { quiz_id: string; name: string; score: number; total: number }[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await supabase
+      .from("quiz_attempts")
+      .select("quiz_id, name, score, total")
+      .in("quiz_id", ids.slice(i, i + 100));
+    if (error) throw error;
+    attempts.push(...(data ?? []));
+  }
 
   // best percentage per (name, mock)
   const best = new Map<string, Map<string, number>>(); // name -> mockId -> pct
@@ -367,14 +376,17 @@ export async function getPublishedPyqs() {
   const ids = (papers ?? []).map((p) => p.id);
   let counts: Record<string, number> = {};
   if (ids.length > 0) {
-    const { data: attempts } = await supabase
-      .from("quiz_attempts")
-      .select("quiz_id")
-      .in("quiz_id", ids);
-    counts = (attempts ?? []).reduce<Record<string, number>>((acc, a) => {
-      acc[a.quiz_id] = (acc[a.quiz_id] ?? 0) + 1;
-      return acc;
-    }, {});
+    // Chunk the id list: a single .in() with hundreds of ids makes the
+    // PostgREST URL overflow Node's header limit (HeadersOverflowError).
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data: attempts } = await supabase
+        .from("quiz_attempts")
+        .select("quiz_id")
+        .in("quiz_id", ids.slice(i, i + 100));
+      for (const a of attempts ?? []) {
+        counts[a.quiz_id] = (counts[a.quiz_id] ?? 0) + 1;
+      }
+    }
   }
 
   return ((papers ?? []) as unknown as Quiz[]).map((p) => ({
