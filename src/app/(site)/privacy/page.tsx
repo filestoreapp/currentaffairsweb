@@ -112,7 +112,7 @@ const SECTIONS: { heading: string; body: React.ReactNode }[] = [
     body: (
       <ul className="list-disc space-y-1.5 pl-5">
         <li>
-          <strong>Vercel</strong> — website hosting and delivery.
+          <strong>Oracle Cloud</strong> — website hosting, with <strong>Cloudflare</strong> for DNS and content delivery.
         </li>
         <li>
           <strong>Supabase</strong> — database for posts, quizzes and
